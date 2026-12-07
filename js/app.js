@@ -1302,8 +1302,8 @@
   }
 
   /* ================= Semanal SuP (premiação dos supervisores) ================= */
-  // Metas de produtividade (vendas aprovadas da equipe no período), pelo primeiro nome do supervisor.
-  const METAS_SUP = { ALESSANDRA: [400, 440, 480], MAYARA: [475, 520, 570], JANAINA: [450, 495, 540], VANESSA: [375, 410, 450], BRENO: [125, 138, 150] };
+  // Metas de produtividade (vendas aprovadas da equipe no período): digitadas na aba e salvas por período em pp_metas_sup.
+  let MSUP = null;
   const VAL_SUP = [50, 75, 100], BP_METAS = [0.8, 0.85, 0.9], BP_MIN = 0.75;
   function rSemanalSup(root) {
     if (!RAW.V) return semBase('vendas', root);
@@ -1313,9 +1313,16 @@
     const ini = LS.get('supIni', seg), fim = LS.get('supFim', nd(dn(seg) + 5));
     const V = RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= ini && r.dv.slice(0, 10) <= fim && (!F.emp || r.emp === F.emp));
     const fechado = lim >= `${fim} 23:59`;
+    if (!Array.isArray(MSUP)) {
+      if (MSUP === null) { MSUP = 'carregando'; sb.from('pp_metas_sup').select('ini,fim,metas,salvo_em').order('ini', { ascending: false }).then(({ data, error }) => { if (error) console.error(error); MSUP = error ? [] : (data || []); render(); }); }
+      return root.append(el('p', { class: 'note', text: 'Carregando metas…' }));
+    }
+    const salvo = MSUP.find(x => x.ini === ini && x.fim === fim), ant = salvo ? null : MSUP.find(x => x.ini < ini);
+    const metasMap = (salvo || ant || { metas: {} }).metas || {};
+    const metaDe = sup => { const n = PROC.norm(sup || ''); return metasMap[n] || metasMap[n.split(' ')[0]] || null; };
     const nivel = (v, metas) => { let i = -1; metas.forEach((m, k) => { if (v != null && v >= m) i = k; }); return i; };
     const rows = [...groupBy(V, r => r.sup || '(sem supervisor)').entries()].map(([sup, a]) => {
-      const metas = METAS_SUP[PROC.norm(sup).split(' ')[0]] || null;
+      const metas = metaDe(sup);
       const m = a.filter(mad), bp = m.length ? count(m, resp) / m.length : null;
       const nP = metas ? nivel(a.length, metas) : -1, nB = nivel(bp, BP_METAS), ok = bp != null && bp >= BP_MIN;
       const prP = ok && nP >= 0 ? VAL_SUP[nP] : 0, prB = metas && nB >= 0 ? VAL_SUP[nB] : 0; // só supervisores da campanha são premiados
@@ -1364,9 +1371,27 @@
       el('p', { class: 'note', text: fechado ? 'Período fechado: todas as vendas já passaram das 24h, os números são definitivos.' : 'Período em aberto: o % de BP usa só as vendas com 24h ou mais; as mais recentes entram quando completarem 24h.' }),
       rows.length ? table(cols, rows, { sortable: true, sortKey: 'n', total: tot, maxh: '560px' }) : el('p', { class: 'note', text: 'Nenhuma venda aprovada no período.' }),
       rows.some(r => r.semMeta) ? el('p', { class: 'note', text: 'Fora da campanha (sem meta cadastrada, não são premiados): ' + rows.filter(r => r.semMeta).map(r => r.k).join(', ') + '.' }) : null));
-    root.append(card('Regras', null, table([{ t: '', k: 'k', l: true }, { t: 'Meta 1 · R$ 50', k: 'a', l: true }, { t: 'Meta 2 · R$ 75', k: 'b', l: true }, { t: 'Meta 3 · R$ 100', k: 'c', l: true }],
-      [...Object.entries(METAS_SUP).map(([k, [a, b, c]]) => ({ k: k[0] + k.slice(1).toLowerCase() + ' (vendas aprovadas)', a: fI(a), b: fI(b), c: fI(c) })),
-        { k: 'Meta de BP (pendente ou concluído)', a: '80%', b: '85%', c: '90%' }, { k: 'Condição para a produtividade', a: 'mínimo 75% de BP', b: '', c: '' }], { maxh: 'none' })));
+    const pode = ['admin', 'editor'].includes(PAPEL), inp = new Map();
+    const nomes = [...new Set([...rows.map(r => r.k).filter(k => k !== '(sem supervisor)')])].sort();
+    const campo = (nome, i) => { const m = metaDe(nome); const x = el('input', { type: 'number', min: 0, step: 1, value: m ? m[i] : '', disabled: !pode, style: 'width:90px' }); (inp.get(nome) || inp.set(nome, []).get(nome))[i] = x; return x; };
+    const mrows = nomes.map(k => ({ k }));
+    const msg = el('span', { class: 'msg' });
+    const salvar = async ev => {
+      const metas = {};
+      for (const [nome, xs] of inp) { const v = xs.map(x => x.value === '' ? null : Math.round(Number(x.value))); if (v.some(n => n == null)) continue; metas[PROC.norm(nome)] = v; }
+      ev.target.disabled = true;
+      const { error } = await sb.from('pp_metas_sup').upsert({ ini, fim, metas, salvo_por: ME.id, salvo_em: new Date().toISOString() }, { onConflict: 'ini,fim' });
+      if (error) { ev.target.disabled = false; msg.className = 'msg err'; msg.textContent = 'Não foi possível salvar: ' + error.message; return; }
+      MSUP = null; render();
+    };
+    const status = salvo ? `Metas salvas para ${fD(ini)} a ${fD(fim)} em ${fDT(new Date(salvo.salvo_em))}.`
+      : ant ? `Metas deste período ainda não foram salvas: estão preenchidas com as do período ${fD(ant.ini)} a ${fD(ant.fim)}. Ajuste e clique em Salvar metas.`
+      : 'Nenhuma meta salva ainda: preencha e clique em Salvar metas.';
+    root.append(el('div', { class: 'card' }, el('div', { class: 'row1' }, el('h2', { text: `Metas de produtividade · ${fD(ini)} a ${fD(fim)}` }),
+      pode ? el('button', { class: 'btn primary', onclick: salvar }, 'Salvar metas') : null),
+      el('p', { class: 'note', text: status + (pode ? ' Supervisor sem as três metas preenchidas fica fora da premiação.' : ' Só admin ou editor alteram as metas.') }), msg,
+      mrows.length ? table([{ t: 'Supervisor', k: 'k', l: true }, { t: 'Meta 1 · R$ 50', k: 'k', l: true, render: v => campo(v, 0) }, { t: 'Meta 2 · R$ 75', k: 'k', l: true, render: v => campo(v, 1) }, { t: 'Meta 3 · R$ 100', k: 'k', l: true, render: v => campo(v, 2) }], mrows, { maxh: 'none' }) : null,
+      el('p', { class: 'note', text: 'Meta de BP (pendente ou concluído): 80% R$ 50 · 85% R$ 75 · 90% R$ 100. Condição para a produtividade: mínimo 75% de BP.' })));
   }
 
   const RENDER = { geral: rGeral, analise: rAnalise, previsao: rPrevisao, semsup: rSemanalSup, gross: rGross, tratativa: rTratativa, ventrega: rVendasEntrega, port: rPort, entrega: rEntrega, vendas: rVendas };
