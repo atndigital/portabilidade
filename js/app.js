@@ -1304,6 +1304,7 @@
   /* ================= Semanal SuP (premiação dos supervisores) ================= */
   // Metas de produtividade (vendas aprovadas da equipe no período): digitadas na aba e salvas por período em pp_metas_sup.
   let MSUP = null;
+  const SUPS_CAMP = ['ALESSANDRA', 'MAYARA', 'VANESSA', 'BRENO', 'JANAINA']; // só esses supervisores têm meta e premiação
   const VAL_SUP = [50, 75, 100], BP_METAS = [0.8, 0.85, 0.9], BP_MIN = 0.75;
   function rSemanalSup(root) {
     if (!RAW.V) return semBase('vendas', root);
@@ -1319,7 +1320,7 @@
     }
     const salvo = MSUP.find(x => x.ini === ini && x.fim === fim), ant = salvo ? null : MSUP.find(x => x.ini < ini);
     const metasMap = (salvo || ant || { metas: {} }).metas || {};
-    const metaDe = sup => { const n = PROC.norm(sup || ''); return metasMap[n] || metasMap[n.split(' ')[0]] || null; };
+    const metaDe = sup => { const n = PROC.norm(sup || ''), pn = n.split(' ')[0]; if (!SUPS_CAMP.includes(pn)) return null; return metasMap[n] || metasMap[pn] || null; };
     const nivel = (v, metas) => { let i = -1; metas.forEach((m, k) => { if (v != null && v >= m) i = k; }); return i; };
     const rows = [...groupBy(V, r => r.sup || '(sem supervisor)').entries()].map(([sup, a]) => {
       const metas = metaDe(sup);
@@ -1370,9 +1371,9 @@
       el('button', { class: 'btn primary', onclick: bee, disabled: !pagos.length }, 'Baixar Bee Vale')),
       el('p', { class: 'note', text: fechado ? 'Período fechado: todas as vendas já passaram das 24h, os números são definitivos.' : 'Período em aberto: o % de BP usa só as vendas com 24h ou mais; as mais recentes entram quando completarem 24h.' }),
       rows.length ? table(cols, rows, { sortable: true, sortKey: 'n', total: tot, maxh: '560px' }) : el('p', { class: 'note', text: 'Nenhuma venda aprovada no período.' }),
-      rows.some(r => r.semMeta) ? el('p', { class: 'note', text: 'Fora da campanha (sem meta cadastrada, não são premiados): ' + rows.filter(r => r.semMeta).map(r => r.k).join(', ') + '.' }) : null));
+      rows.some(r => r.semMeta) ? el('p', { class: 'note', text: 'Fora da campanha (não são premiados): ' + rows.filter(r => r.semMeta).map(r => r.k).join(', ') + '.' }) : null));
     const pode = ['admin', 'editor'].includes(PAPEL), inp = new Map();
-    const nomes = [...new Set([...rows.map(r => r.k).filter(k => k !== '(sem supervisor)')])].sort();
+    const nomes = SUPS_CAMP.map(pn => rows.map(r => r.k).find(k => PROC.norm(k).split(' ')[0] === pn) || pn);
     const campo = (nome, i) => { const m = metaDe(nome); const x = el('input', { type: 'number', min: 0, step: 1, value: m ? m[i] : '', disabled: !pode, style: 'width:90px' }); (inp.get(nome) || inp.set(nome, []).get(nome))[i] = x; return x; };
     const mrows = nomes.map(k => ({ k }));
     const msg = el('span', { class: 'msg' });
