@@ -1267,7 +1267,39 @@
       table([{ t: 'Respondidas na semana', k: 'q', l: true }, { t: 'Prêmio', k: 'v', f: fR }], FAIXAS.map(([q, v]) => ({ q: `${q} ou mais`, v })), { maxh: 'none' })));
   }
 
-  const RENDER = { geral: rGeral, analise: rAnalise, previsao: rPrevisao, gross: rGross, tratativa: rTratativa, port: rPort, entrega: rEntrega, vendas: rVendas, conect: rConect, melhoria: rMelhoria };
+  /* ================= Vendas X Entrega ================= */
+  // Por dia de venda: quantas vendas, quantas com chip entregue e quantas com portabilidade pendente e concluída.
+  function rVendasEntrega(root) {
+    if (!RAW.V) return semBase('vendas', root);
+    const base = LS.get('veBase', 'aprov');
+    const ent = new Map((RAW.E || []).map(r => [r.p, r]));
+    const esim = r => /e-?sim/i.test(r.chip || '');
+    const V = filt(RAW.V, 'dv').filter(r => r.dv && (base !== 'aprov' || r.sv === 'APROVADA'));
+    const pt = r => (ent.get(r.p) || r).pt || r.pt;
+    const resumo = (k, a) => {
+      const n = a.length, es = count(a, esim), fis = n - es, e = count(a, r => !esim(r) && ent.has(r.p)), p = count(a, r => pt(r) === 'P'), c = count(a, r => pt(r) === 'C');
+      return { k, n, es, e, pe: pct(e, fis), ne: fis - e, p, pp: pct(p, n), c, pc: pct(c, n) };
+    };
+    root.append(el('p', { class: 'lead', text: `Base: relatório de vendas (pela data da venda) cruzado com as entregas de chip. Entregue = pedido com chip entregue (relatório de vendas ou de entregas). O % de entregue é sobre as vendas com chip físico (eSIM fica fora da entrega). Pendente e concluída = status de portabilidade de cada venda na base mais recente. Os filtros do topo valem nesta aba.` }));
+    const seg = el('span', { class: 'seg', role: 'group', 'aria-label': 'Base' }, [['todas', 'Todas as vendas'], ['aprov', 'Só aprovadas']].map(([v, t]) =>
+      el('button', { type: 'button', 'aria-pressed': String(base === v), onclick: () => { LS.set('veBase', v); render(); } }, t)));
+    root.append(el('div', { class: 'filters' }, el('label', { class: 'f' }, 'Base', seg)));
+    const be = {}; empsShown().forEach(e => be[e] = resumo(e, V.filter(r => r.emp === e)));
+    const tl = el('div', { class: 'tiles' });
+    tl.append(tileEmp('Vendas', e => ({ v: fI(be[e].n), sub: be[e].es ? [el('b', { text: fI(be[e].es) }), ' eSIM'] : null })));
+    tl.append(tileEmp('Entregues', e => ({ v: fP(be[e].pe), sub: [el('b', { text: fI(be[e].e) }), ' de ', fI(be[e].n - be[e].es), ' com chip físico'] }), true));
+    tl.append(tileEmp('Portabilidade pendente', e => ({ v: fP(be[e].pp), sub: [el('b', { text: fI(be[e].p) }), ' vendas'] })));
+    tl.append(tileEmp('Portabilidade concluída', e => ({ v: fP(be[e].pc), sub: [el('b', { text: fI(be[e].c) }), ' vendas'] })));
+    root.append(tl);
+    const g = groupBy(V, r => r.dv.slice(0, 10));
+    const rows = [...g.keys()].sort().reverse().map(d => resumo(`${fD(d)} ${DSEM[diaSem(d)]}`, g.get(d)));
+    const cols = [{ t: 'Data da venda', k: 'k', l: true }, { t: 'Vendas', k: 'n', f: fI }, { t: 'eSIM', k: 'es', f: fI },
+      { t: 'Entregues', k: 'e', f: fI, style: () => 'border-left:2px solid var(--line)' }, { t: '% entregue', k: 'pe', f: fP }, { t: 'Não entregues', k: 'ne', f: fI },
+      { t: 'Pendente', k: 'p', f: fI, style: () => 'border-left:2px solid var(--line)' }, { t: '% pendente', k: 'pp', f: fP }, { t: 'Concluída', k: 'c', f: fI }, { t: '% concluída', k: 'pc', f: fP }];
+    root.append(card('Vendas por dia', 'Mais recentes no topo.', table(cols, rows, { total: resumo('Total', V), maxh: '640px' })));
+  }
+
+  const RENDER = { geral: rGeral, analise: rAnalise, previsao: rPrevisao, gross: rGross, tratativa: rTratativa, ventrega: rVendasEntrega, port: rPort, entrega: rEntrega, vendas: rVendas };
   function render() {
     destroyCharts();
     const root = $('#content'); root.replaceChildren();
