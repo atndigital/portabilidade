@@ -32,7 +32,7 @@
 
   /* ================= estado ================= */
   const CHAVE = { vendas: 'V', entregas: 'EF', conectadas: 'C', gross_atn: 'GA', gross_daha: 'GD' };
-  let ME = null, PAPEL = null, RAW = { V: null, EF: null, E: null, C: null, GA: null, GD: null, G: null }, CARGAS = {}, REF_E = null, HOJE = null;
+  let ME = null, PAPEL = null, EFD = null, RAW = { V: null, EF: null, E: null, C: null, GA: null, GD: null, G: null }, CARGAS = {}, REF_E = null, HOJE = null;
   const F = { mes: '', emp: '', eq: '', uf: '', ini: '', fim: '' };
   let TAB = (location.hash || '').slice(1) || 'geral';
   const charts = [];
@@ -124,7 +124,45 @@
     if (!mudou && silencioso) return;
     prepare(); setStatus();
     if (RAW.V || RAW.E || RAW.C) fillFilters();
+    await efetividadeCongelada();
     render();
+  }
+  // Efetividade Diária congelada: na primeira base de vendas em que o dia inteiro já tem 24h (atualização de D+1),
+  // grava os status do dia em pp_efetividade_dia. Dia gravado não muda mais (a tabela não aceita alteração).
+  async function efetividadeCongelada() {
+    try {
+      if (!RAW.V) return;
+      let min = ''; for (const r of RAW.V) if (r.dv && (!min || r.dv < min)) min = r.dv.slice(0, 10);
+      const { data, error } = await sb.from('pp_efetividade_dia').select('dia,dados').gte('dia', min || '2000-01-01').order('dia');
+      if (error) throw error;
+      EFD = new Map((data || []).map(x => [x.dia, x.dados]));
+      if (!CARGAS.vendas || !['admin', 'editor'].includes(PAPEL)) return;
+      const bh = baseHora(), l24 = new Date(bh.getTime() - 864e5), lim = `${isoLocal(l24)} ${hmLocal(l24)}`;
+      const novos = [];
+      for (const [d, a] of groupBy(RAW.V.filter(r => r.dv), r => r.dv.slice(0, 10))) {
+        if (EFD.has(d) || `${d} 23:59` > lim) continue;
+        const g = new Map();
+        for (const r of a) {
+          const ap = r.sv === 'APROVADA' ? 1 : 0, k = [r.emp, r.eq, r.uf, r.vend, ap].join('\u0001');
+          let o = g.get(k); if (!o) g.set(k, o = [r.emp || '', r.eq || '', r.uf || '', r.vend || '', ap, 0, 0, 0, 0, 0]);
+          o[5]++; o[{ C: 6, P: 7, N: 8 }[r.pt] || 9]++;
+        }
+        novos.push({ dia: d, dados: [...g.values()], base_hora: bh.toISOString(), congelado_por: ME.id });
+      }
+      if (!novos.length) return;
+      const { error: e2 } = await sb.from('pp_efetividade_dia').upsert(novos, { onConflict: 'dia', ignoreDuplicates: true });
+      if (e2) throw e2;
+      novos.forEach(x => { if (!EFD.has(x.dia)) EFD.set(x.dia, x.dados); });
+    } catch (e) { console.error('Efetividade congelada:', e); }
+  }
+  // vendas da Efetividade Diária: dias congelados vêm da foto gravada; os demais, da base atual
+  function vendasEfetividade() {
+    const fr = EFD || new Map(), out = RAW.V.filter(r => r.dv && !fr.has(r.dv.slice(0, 10)));
+    for (const [d, dados] of fr) for (const [emp, eq, uf, vend, ap, , c, p, x, s] of dados) {
+      const b = { dv: d, dvt: `${d} 00:00`, emp, eq, uf, vend, sv: ap ? 'APROVADA' : '', _cg: 1 };
+      [[c, 'C'], [p, 'P'], [x, 'N'], [s, 'S']].forEach(([q, pt]) => { for (let i = 0; i < q; i++) out.push(Object.assign({ pt }, b)); });
+    }
+    return out;
   }
   function prepare() {
     const vmap = new Map(); (RAW.V || []).forEach(r => r.p && vmap.set(r.p, r));
@@ -1021,7 +1059,8 @@
     const base = LS.get('anBase', 'todas');
     const bh = baseHora(), l24 = new Date(bh.getTime() - 864e5), lim = `${isoLocal(l24)} ${hmLocal(l24)}`;
     const mad = r => !!r.dvt && r.dvt <= lim;
-    const V = filt(RAW.V, 'dv').filter(r => r.dv && (base !== 'aprov' || r.sv === 'APROVADA'));
+    const ultCg = EFD && EFD.size ? [...EFD.keys()].sort().pop() : '';
+    const V = filt(vendasEfetividade(), 'dv').filter(r => r.dv && (base !== 'aprov' || r.sv === 'APROVADA'));
     const resumo = a => {
       const m = a.filter(mad), n = m.length, c = count(m, r => r.pt === 'C'), p = count(m, r => r.pt === 'P'), x = count(m, r => r.pt === 'N'), s = count(m, r => r.pt === 'S');
       return { n: a.length, ab: a.length - n, mad: n, c, pc: pct(c, n), p, pp: pct(p, n), pcp: pct(c + p, n), x, s, ps: pct(s, n) };
@@ -1044,7 +1083,7 @@
       return { cols: [...fix, ...per, ...dc], groups };
     };
 
-    root.append(el('p', { class: 'lead', text: `Base: relatório de vendas, pela data da venda. O status de portabilidade é definitivo 24h depois da venda (cliente já respondeu o SMS), então SMS respondido (concluída + pendente) e vazias usam só as vendas feitas até ${fDT(l24)} — 24h antes da base de vendas de ${fDT(bh)}. Datas com "–" ainda estão dentro das 24h. Vazias = venda sem status de portabilidade. Clique numa equipe para ver os operadores.` }));
+    root.append(el('p', { class: 'lead', text: `Base: relatório de vendas, pela data da venda. O status de portabilidade é definitivo 24h depois da venda (cliente já respondeu o SMS), então SMS respondido (concluída + pendente) e vazias usam só as vendas feitas até ${fDT(l24)} — 24h antes da base de vendas de ${fDT(bh)}. Datas com "–" ainda estão dentro das 24h. Vazias = venda sem status de portabilidade. ${ultCg ? `Dias até ${fD(ultCg)} estão congelados: os números foram gravados na atualização de D+1 (primeira base em que o dia inteiro já tinha 24h) e não mudam mais. ` : ''}Clique numa equipe para ver os operadores.` }));
     const segBase = el('span', { class: 'seg', role: 'group', 'aria-label': 'Base' }, [['todas', 'Todas as vendas'], ['aprov', 'Só aprovadas']].map(([v, t]) =>
       el('button', { type: 'button', 'aria-pressed': String(base === v), onclick: () => { LS.set('anBase', v); render(); } }, t)));
     // filtros da aba: equipe e datas (os mesmos do topo, sincronizados)
