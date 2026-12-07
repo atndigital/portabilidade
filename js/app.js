@@ -120,6 +120,7 @@
         IDB.set(tipo, { id: c.id, base });
       }
       CARGAS[tipo] = c; RAW[CHAVE[tipo]] = PROC.decode(base.t); mudou = true;
+      for (const r of RAW[CHAVE[tipo]]) if (r.eq && /^DAHA/i.test(r.eq)) r.emp = 'DAHA'; // bases já publicadas com a regra antiga
     }
     if (!mudou && silencioso) return;
     prepare(); setStatus();
@@ -159,7 +160,7 @@
   function vendasEfetividade() {
     const fr = EFD || new Map(), out = RAW.V.filter(r => r.dv && !fr.has(r.dv.slice(0, 10)));
     for (const [d, dados] of fr) for (const [emp, eq, uf, vend, ap, , c, p, x, s] of dados) {
-      const b = { dv: d, dvt: `${d} 00:00`, emp, eq, uf, vend, sv: ap ? 'APROVADA' : '', _cg: 1 };
+      const b = { dv: d, dvt: `${d} 00:00`, emp: /^DAHA/i.test(eq || '') ? 'DAHA' : emp, eq, uf, vend, sv: ap ? 'APROVADA' : '', _cg: 1 };
       [[c, 'C'], [p, 'P'], [x, 'N'], [s, 'S']].forEach(([q, pt]) => { for (let i = 0; i < q; i++) out.push(Object.assign({ pt }, b)); });
     }
     return out;

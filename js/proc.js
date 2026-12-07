@@ -43,9 +43,10 @@
   const yes = v => { const t = txt(v); return t ? /^(SIM|S)$/i.test(t) : null; };
 
   function empresa(plat, equipe) {
+    // equipe com nome DAHA é sempre DAHA (há equipes DAHA que vêm com Plataforma = ATN)
+    if (/^DAHA/i.test(txt(equipe) || '')) return 'DAHA';
     const p = (txt(plat) || '').toUpperCase();
-    if (p === 'ATN' || p === 'DAHA') return p;
-    return /^DAHA/i.test(txt(equipe) || '') ? 'DAHA' : 'ATN';
+    return p === 'DAHA' ? 'DAHA' : 'ATN';
   }
   function portab(v) {
     const t = norm(v || '');
