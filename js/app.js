@@ -1282,7 +1282,9 @@
     root.append(el('p', { class: 'lead', text: `Base: relatório de vendas (pela data da venda) cruzado com as entregas de chip. Entregue = pedido com chip entregue (relatório de vendas ou de entregas). Pendente e concluída = status de portabilidade de cada venda na base mais recente. Os filtros do topo valem nesta aba.` }));
     const seg = el('span', { class: 'seg', role: 'group', 'aria-label': 'Base' }, [['todas', 'Todas as vendas'], ['aprov', 'Só aprovadas']].map(([v, t]) =>
       el('button', { type: 'button', 'aria-pressed': String(base === v), onclick: () => { LS.set('veBase', v); render(); } }, t)));
-    root.append(el('div', { class: 'filters' }, el('label', { class: 'f' }, 'Base', seg)));
+    const meses = [...new Set(RAW.V.filter(r => r.dv).map(r => r.dv.slice(0, 7)))].sort().reverse();
+    const sMes = el('select', { onchange: e => { F.mes = e.target.value; $('#fMes').value = F.mes; render(); } }, el('option', { value: '', text: 'Todos' }), meses.map(m => el('option', { value: m, text: mesNome(m) }))); sMes.value = F.mes;
+    root.append(el('div', { class: 'filters' }, el('label', { class: 'f' }, 'Mês da venda', sMes), el('label', { class: 'f' }, 'Base', seg)));
     const be = {}; empsShown().forEach(e => be[e] = resumo(e, V.filter(r => r.emp === e)));
     const tl = el('div', { class: 'tiles' });
     tl.append(tileEmp('Vendas', e => ({ v: fI(be[e].n) })));
