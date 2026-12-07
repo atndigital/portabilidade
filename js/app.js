@@ -1312,8 +1312,10 @@
     const mad = r => !!r.dvt && r.dvt <= lim, resp = r => r.pt === 'C' || r.pt === 'P';
     const hoje = isoLocal(bh), seg = segDe(hoje);
     const ini = LS.get('supIni', seg), fim = LS.get('supFim', nd(dn(seg) + 5));
-    const V = RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= ini && r.dv.slice(0, 10) <= fim && (!F.emp || r.emp === F.emp));
-    const fechado = lim >= `${fim} 23:59`;
+    // semana de segunda a sábado; venda de domingo entra na semana que terminou no sábado
+    const ate = diaSem(ini) === 1 && fim === nd(dn(ini) + 5) ? nd(dn(fim) + 1) : fim; // período com datas próprias (ex.: campanha) não pega o domingo
+    const V = RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= ini && r.dv.slice(0, 10) <= ate && (!F.emp || r.emp === F.emp));
+    const fechado = lim >= `${ate} 23:59`;
     if (!Array.isArray(MSUP)) {
       if (MSUP === null) { MSUP = 'carregando'; sb.from('pp_metas_sup').select('ini,fim,metas,salvo_em').order('ini', { ascending: false }).then(({ data, error }) => { if (error) console.error(error); MSUP = error ? [] : (data || []); render(); }); }
       return root.append(el('p', { class: 'note', text: 'Carregando metas…' }));
@@ -1333,12 +1335,17 @@
         bp, ok: bp == null ? '–' : ok ? 'Sim' : 'Não', prP, mB: nB >= 0 ? `Meta ${nB + 1}` : '–', fB: pxB != null && bp != null ? pxB - bp : null, prB, tot: prP + prB, semMeta: !metas };
     }).sort((a, b) => b.n - a.n);
 
-    root.append(el('p', { class: 'lead', text: `Premiação semanal dos supervisores, só com vendas aprovadas da equipe no período (pela data da venda). Produtividade: vendas aprovadas x metas de cada supervisor (Meta 1 R$ 50, Meta 2 R$ 75, Meta 3 R$ 100), paga só com no mínimo 75% de BP pendente ou concluído. Meta de BP: % de vendas com portabilidade pendente ou concluída (80% R$ 50, 85% R$ 75, 90% R$ 100), contando só vendas com 24h ou mais (status definitivo). O prêmio é a soma das duas partes. Base de vendas de ${fDT(bh)}.` }));
+    root.append(el('p', { class: 'lead', text: `Premiação semanal dos supervisores, só com vendas aprovadas da equipe na semana (segunda a sábado, pela data da venda; venda de domingo entra na semana que terminou no sábado). Produtividade: vendas aprovadas x metas de cada supervisor (Meta 1 R$ 50, Meta 2 R$ 75, Meta 3 R$ 100), paga só com no mínimo 75% de BP pendente ou concluído. Meta de BP: % de vendas com portabilidade pendente ou concluída (80% R$ 50, 85% R$ 75, 90% R$ 100), contando só vendas com 24h ou mais (status definitivo). O prêmio é a soma das duas partes. Base de vendas de ${fDT(bh)}.` }));
     const setP = (a, b) => { LS.set('supIni', a); LS.set('supFim', b); render(); };
-    const iIni = el('input', { type: 'date', value: ini, onchange: e => setP(e.target.value, fim) }), iFim = el('input', { type: 'date', value: fim, onchange: e => setP(ini, e.target.value) });
-    root.append(el('div', { class: 'filters' }, el('label', { class: 'f' }, 'De', iIni), el('label', { class: 'f' }, 'Até', iFim),
-      el('button', { type: 'button', class: 'btn small', onclick: () => setP(seg, nd(dn(seg) + 5)) }, 'Semana atual'),
-      el('button', { type: 'button', class: 'btn small', onclick: () => setP(nd(dn(seg) - 7), nd(dn(seg) - 2)) }, 'Semana anterior')));
+    // semanas fechadas (segunda a sábado) com venda + períodos que já têm metas salvas
+    const per = new Map();
+    [seg, ...RAW.V.filter(r => r.dv).map(r => segDe(r.dv.slice(0, 10)))].forEach(w => per.set(`${w}|${nd(dn(w) + 5)}`, [w, nd(dn(w) + 5)]));
+    MSUP.forEach(x => per.set(`${x.ini}|${x.fim}`, [x.ini, x.fim])); per.set(`${ini}|${fim}`, [ini, fim]);
+    const sPer = el('select', { onchange: e => { const [a, b] = e.target.value.split('|'); setP(a, b); } },
+      [...per.values()].sort((x, y) => x[0] < y[0] ? 1 : -1).map(([a, b]) => el('option', { value: `${a}|${b}`, text: `${fD(a)} a ${fD(b)}${a === seg ? ' (atual)' : ''}${MSUP.some(x => x.ini === a && x.fim === b) ? ' · metas salvas' : ''}` })));
+    sPer.value = `${ini}|${fim}`;
+    root.append(el('div', { class: 'filters' }, el('label', { class: 'f' }, 'Semana', sPer)));
+    const slotMetas = el('div'); root.append(slotMetas);
 
     const soma = k => rows.reduce((t, r) => t + (r[k] || 0), 0);
     const tile = (k, v, sub, hl) => el('div', { class: 'tile' + (hl ? ' hl' : '') }, el('span', { class: 'k', text: k }), el('div', { class: 'pair' }, el('div', { class: 'emp' }, el('span', { class: 'v' }, v), sub ? el('span', { class: 'sub' }, sub) : null)));
@@ -1388,7 +1395,7 @@
     const status = salvo ? `Metas salvas para ${fD(ini)} a ${fD(fim)} em ${fDT(new Date(salvo.salvo_em))}.`
       : ant ? `Metas deste período ainda não foram salvas: estão preenchidas com as do período ${fD(ant.ini)} a ${fD(ant.fim)}. Ajuste e clique em Salvar metas.`
       : 'Nenhuma meta salva ainda: preencha e clique em Salvar metas.';
-    root.append(el('div', { class: 'card' }, el('div', { class: 'row1' }, el('h2', { text: `Metas de produtividade · ${fD(ini)} a ${fD(fim)}` }),
+    slotMetas.append(el('div', { class: 'card' }, el('div', { class: 'row1' }, el('h2', { text: `Metas de produtividade · ${fD(ini)} a ${fD(fim)}` }),
       pode ? el('button', { class: 'btn primary', onclick: salvar }, 'Salvar metas') : null),
       el('p', { class: 'note', text: status + (pode ? ' Supervisor sem as três metas preenchidas fica fora da premiação.' : ' Só admin ou editor alteram as metas.') }), msg,
       mrows.length ? table([{ t: 'Supervisor', k: 'k', l: true }, { t: 'Meta 1 · R$ 50', k: 'k', l: true, render: v => campo(v, 0) }, { t: 'Meta 2 · R$ 75', k: 'k', l: true, render: v => campo(v, 1) }, { t: 'Meta 3 · R$ 100', k: 'k', l: true, render: v => campo(v, 2) }], mrows, { maxh: 'none' }) : null,
