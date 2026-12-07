@@ -1293,11 +1293,11 @@
     tl.append(tileEmp('Portabilidade concluída', e => ({ v: fP(be[e].pc), sub: [el('b', { text: fI(be[e].c) }), ' vendas'] })));
     root.append(tl);
     const g = groupBy(V, r => r.dv.slice(0, 10));
-    const rows = [...g.keys()].sort().reverse().map(d => resumo(`${fD(d)} ${DSEM[diaSem(d)]}`, g.get(d)));
+    const rows = [...g.keys()].sort().map(d => resumo(`${fD(d)} ${DSEM[diaSem(d)]}`, g.get(d)));
     const cols = [{ t: 'Data da venda', k: 'k', l: true }, { t: 'Vendas', k: 'n', f: fI },
       { t: 'Entregues', k: 'e', f: fI, style: () => 'border-left:2px solid var(--line)' }, { t: '% entregue', k: 'pe', f: fP },
       { t: 'Pendente', k: 'p', f: fI, style: () => 'border-left:2px solid var(--line)' }, { t: '% pendente', k: 'pp', f: fP }, { t: 'Concluída', k: 'c', f: fI }, { t: '% concluída', k: 'pc', f: fP }];
-    root.append(card('Vendas por dia', 'Mais recentes no topo.', table(cols, rows, { total: resumo('Total', V), maxh: '640px' })));
+    root.append(card('Vendas por dia', null, table(cols, rows, { total: resumo('Total', V), maxh: '640px' })));
   }
 
   const RENDER = { geral: rGeral, analise: rAnalise, previsao: rPrevisao, gross: rGross, tratativa: rTratativa, ventrega: rVendasEntrega, port: rPort, entrega: rEntrega, vendas: rVendas };
