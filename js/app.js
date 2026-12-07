@@ -1301,7 +1301,75 @@
     root.append(card('Vendas por dia', null, table(cols, rows, { total: resumo('Total', V), maxh: '640px' })));
   }
 
-  const RENDER = { geral: rGeral, analise: rAnalise, previsao: rPrevisao, gross: rGross, tratativa: rTratativa, ventrega: rVendasEntrega, port: rPort, entrega: rEntrega, vendas: rVendas };
+  /* ================= Semanal SuP (premiação dos supervisores) ================= */
+  // Metas de produtividade (vendas aprovadas da equipe no período), pelo primeiro nome do supervisor.
+  const METAS_SUP = { ALESSANDRA: [400, 440, 480], MAYARA: [475, 520, 570], JANAINA: [450, 495, 540], VANESSA: [375, 410, 450], BRENO: [125, 138, 150] };
+  const VAL_SUP = [50, 75, 100], BP_METAS = [0.8, 0.85, 0.9], BP_MIN = 0.75;
+  function rSemanalSup(root) {
+    if (!RAW.V) return semBase('vendas', root);
+    const bh = baseHora(), l24 = new Date(bh.getTime() - 864e5), lim = `${isoLocal(l24)} ${hmLocal(l24)}`;
+    const mad = r => !!r.dvt && r.dvt <= lim, resp = r => r.pt === 'C' || r.pt === 'P';
+    const hoje = isoLocal(bh), seg = segDe(hoje);
+    const ini = LS.get('supIni', seg), fim = LS.get('supFim', nd(dn(seg) + 5));
+    const V = RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= ini && r.dv.slice(0, 10) <= fim && (!F.emp || r.emp === F.emp));
+    const fechado = lim >= `${fim} 23:59`;
+    const nivel = (v, metas) => { let i = -1; metas.forEach((m, k) => { if (v != null && v >= m) i = k; }); return i; };
+    const rows = [...groupBy(V, r => r.sup || '(sem supervisor)').entries()].map(([sup, a]) => {
+      const metas = METAS_SUP[PROC.norm(sup).split(' ')[0]] || null;
+      const m = a.filter(mad), bp = m.length ? count(m, resp) / m.length : null;
+      const nP = metas ? nivel(a.length, metas) : -1, nB = nivel(bp, BP_METAS), ok = bp != null && bp >= BP_MIN;
+      const prP = ok && nP >= 0 ? VAL_SUP[nP] : 0, prB = metas && nB >= 0 ? VAL_SUP[nB] : 0; // só supervisores da campanha são premiados
+      const pxP = metas ? metas.find(x => a.length < x) : null, pxB = BP_METAS.find(x => bp == null || bp < x);
+      return { k: sup, eqs: [...new Set(a.map(r => r.eq).filter(Boolean))].length, n: a.length, ab: a.length - m.length,
+        m1: metas ? metas[0] : null, m2: metas ? metas[1] : null, m3: metas ? metas[2] : null, mP: nP >= 0 ? `Meta ${nP + 1}` : '–', fP: pxP ? pxP - a.length : null,
+        bp, ok: bp == null ? '–' : ok ? 'Sim' : 'Não', prP, mB: nB >= 0 ? `Meta ${nB + 1}` : '–', fB: pxB != null && bp != null ? pxB - bp : null, prB, tot: prP + prB, semMeta: !metas };
+    }).sort((a, b) => b.n - a.n);
+
+    root.append(el('p', { class: 'lead', text: `Premiação semanal dos supervisores, só com vendas aprovadas da equipe no período (pela data da venda). Produtividade: vendas aprovadas x metas de cada supervisor (Meta 1 R$ 50, Meta 2 R$ 75, Meta 3 R$ 100), paga só com no mínimo 75% de BP pendente ou concluído. Meta de BP: % de vendas com portabilidade pendente ou concluída (80% R$ 50, 85% R$ 75, 90% R$ 100), contando só vendas com 24h ou mais (status definitivo). O prêmio é a soma das duas partes. Base de vendas de ${fDT(bh)}.` }));
+    const setP = (a, b) => { LS.set('supIni', a); LS.set('supFim', b); render(); };
+    const iIni = el('input', { type: 'date', value: ini, onchange: e => setP(e.target.value, fim) }), iFim = el('input', { type: 'date', value: fim, onchange: e => setP(ini, e.target.value) });
+    root.append(el('div', { class: 'filters' }, el('label', { class: 'f' }, 'De', iIni), el('label', { class: 'f' }, 'Até', iFim),
+      el('button', { type: 'button', class: 'btn small', onclick: () => setP(seg, nd(dn(seg) + 5)) }, 'Semana atual'),
+      el('button', { type: 'button', class: 'btn small', onclick: () => setP(nd(dn(seg) - 7), nd(dn(seg) - 2)) }, 'Semana anterior')));
+
+    const soma = k => rows.reduce((t, r) => t + (r[k] || 0), 0);
+    const tile = (k, v, sub, hl) => el('div', { class: 'tile' + (hl ? ' hl' : '') }, el('span', { class: 'k', text: k }), el('div', { class: 'pair' }, el('div', { class: 'emp' }, el('span', { class: 'v' }, v), sub ? el('span', { class: 'sub' }, sub) : null)));
+    const tl = el('div', { class: 'tiles' });
+    tl.append(tile(fechado ? 'Total a pagar (fechado)' : 'Total previsto (até agora)', fR(soma('tot')), `${fD(ini)} a ${fD(fim)}${fechado ? '' : ' · período ainda em aberto'}`, true));
+    tl.append(tile('Produtividade', fR(soma('prP')), `${fI(count(rows, r => r.prP))} supervisores premiados`));
+    tl.append(tile('Meta de BP', fR(soma('prB')), `${fI(count(rows, r => r.prB))} supervisores premiados`));
+    tl.append(tile('Abaixo de 75% de BP', fI(count(rows, r => r.ok === 'Não')), 'sem prêmio de produtividade'));
+    root.append(tl);
+
+    const g1 = 'border-left:2px solid var(--line)';
+    const cols = [{ t: 'Supervisor', k: 'k', l: true }, { t: 'Vendas aprovadas', k: 'n', f: fI, style: () => g1 }, { t: 'Meta 1', k: 'm1', f: fI }, { t: 'Meta 2', k: 'm2', f: fI }, { t: 'Meta 3', k: 'm3', f: fI },
+      { t: 'Atingiu', k: 'mP', l: true }, { t: 'Falta p/ próxima', k: 'fP', f: fI }, { t: 'Prêmio produtividade', k: 'prP', f: fR, cls: v => v ? 'good' : '' },
+      { t: '% BP pend. + concl.', k: 'bp', f: fP, style: () => g1, cls: v => v == null ? '' : v >= BP_METAS[0] ? 'good' : v >= BP_MIN ? 'warn' : 'bad' }, { t: 'Mín. 75%', k: 'ok', l: true }, { t: 'Atingiu BP', k: 'mB', l: true },
+      { t: 'Falta p/ próxima BP', k: 'fB', f: v => v == null ? '–' : (v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' p.p.' }, { t: 'Prêmio BP', k: 'prB', f: fR, cls: v => v ? 'good' : '' },
+      { t: 'Total', k: 'tot', f: fR, style: () => g1, cls: v => v ? 'good' : '' }, { t: 'Vendas até 24h', k: 'ab', f: fI }];
+    const all = V.filter(mad);
+    const tot = { k: 'Total', n: soma('n'), ab: soma('ab'), bp: all.length ? count(all, resp) / all.length : null, prP: soma('prP'), prB: soma('prB'), tot: soma('tot') };
+    const pagos = rows.filter(r => r.tot > 0);
+    const bee = () => {
+      const dm = d => d.slice(8, 10), dmm = d => d.slice(8, 10) + '.' + d.slice(5, 7);
+      const aoa = [[' Vendas Tim Portabilidade ', null, null, null, null, { t: 'n', f: `SUM(F4:F${3 + pagos.length})` }], [`Premiação semanal supervisores ${fD(ini)} a ${fD(fim)}`],
+        ['Nome', 'Cargo ', 'VALOR SEMANAL', 'PLUS NOITE', 'SEMANA PASSADA', 'Valor da Premiação', 'Supervisor', 'Valor WEX', null, 'WEX'],
+        ...pagos.map((r, i) => [r.k, 'CLT', r.tot, null, null, { t: 'n', f: `SUM(C${4 + i}:E${4 + i})` }, null])];
+      const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 38 }, { wch: 8 }, { wch: 15 }, { wch: 12 }, { wch: 16 }, { wch: 18 }, { wch: 34 }, { wch: 11 }, { wch: 3 }, { wch: 8 }];
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Resumo');
+      XLSX.writeFile(wb, `Bee_Vale_Semanal_Supervisores_${dm(ini)}_A_${dmm(fim)}.xlsx`);
+    };
+    root.append(el('div', { class: 'card' }, el('div', { class: 'row1' }, el('h2', { text: `Supervisores · ${fD(ini)} a ${fD(fim)}` }),
+      el('button', { class: 'btn primary', onclick: bee, disabled: !pagos.length }, 'Baixar Bee Vale')),
+      el('p', { class: 'note', text: fechado ? 'Período fechado: todas as vendas já passaram das 24h, os números são definitivos.' : 'Período em aberto: o % de BP usa só as vendas com 24h ou mais; as mais recentes entram quando completarem 24h.' }),
+      rows.length ? table(cols, rows, { sortable: true, sortKey: 'n', total: tot, maxh: '560px' }) : el('p', { class: 'note', text: 'Nenhuma venda aprovada no período.' }),
+      rows.some(r => r.semMeta) ? el('p', { class: 'note', text: 'Fora da campanha (sem meta cadastrada, não são premiados): ' + rows.filter(r => r.semMeta).map(r => r.k).join(', ') + '.' }) : null));
+    root.append(card('Regras', null, table([{ t: '', k: 'k', l: true }, { t: 'Meta 1 · R$ 50', k: 'a', l: true }, { t: 'Meta 2 · R$ 75', k: 'b', l: true }, { t: 'Meta 3 · R$ 100', k: 'c', l: true }],
+      [...Object.entries(METAS_SUP).map(([k, [a, b, c]]) => ({ k: k[0] + k.slice(1).toLowerCase() + ' (vendas aprovadas)', a: fI(a), b: fI(b), c: fI(c) })),
+        { k: 'Meta de BP (pendente ou concluído)', a: '80%', b: '85%', c: '90%' }, { k: 'Condição para a produtividade', a: 'mínimo 75% de BP', b: '', c: '' }], { maxh: 'none' })));
+  }
+
+  const RENDER = { geral: rGeral, analise: rAnalise, previsao: rPrevisao, semsup: rSemanalSup, gross: rGross, tratativa: rTratativa, ventrega: rVendasEntrega, port: rPort, entrega: rEntrega, vendas: rVendas };
   function render() {
     destroyCharts();
     const root = $('#content'); root.replaceChildren();
