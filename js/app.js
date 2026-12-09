@@ -128,8 +128,9 @@
     await efetividadeCongelada();
     render();
   }
-  // Efetividade Diária congelada: na primeira base de vendas em que o dia inteiro já tem 24h (atualização de D+1),
-  // grava os status do dia em pp_efetividade_dia. Dia gravado não muda mais (a tabela não aceita alteração).
+  // Efetividade Diária congelada: o dia D é regravado a cada upload feito em D+1 e fica congelado com a última
+  // atualização de D+1. Se não houve upload em D+1, congela com o primeiro upload depois. Dia sem nenhum status
+  // de portabilidade (100% vazias) não é congelado: continua vindo da planilha até os status aparecerem.
   async function efetividadeCongelada() {
     try {
       if (!RAW.V) return;
@@ -138,10 +139,13 @@
       if (error) throw error;
       EFD = new Map((data || []).map(x => [x.dia, x.dados]));
       if (!CARGAS.vendas || !['admin', 'editor'].includes(PAPEL)) return;
-      const bh = baseHora(), l24 = new Date(bh.getTime() - 864e5), lim = `${isoLocal(l24)} ${hmLocal(l24)}`;
+      const bh = baseHora(), diaBase = isoLocal(bh);
       const novos = [];
       for (const [d, a] of groupBy(RAW.V.filter(r => r.dv), r => r.dv.slice(0, 10))) {
-        if (EFD.has(d) || `${d} 23:59` > lim) continue;
+        if (d >= diaBase) continue; // o dia ainda não acabou
+        const fr = EFD.get(d), emD1 = diaBase === nd(dn(d) + 1), frVazio = fr && fr.every(x => x[9] === x[5]);
+        if (fr && !emD1 && !frVazio) continue; // já congelado
+        if (a.every(r => !['C', 'P', 'N'].includes(r.pt))) continue; // sem nenhum status ainda: não congela
         const g = new Map();
         for (const r of a) {
           const ap = r.sv === 'APROVADA' ? 1 : 0, k = [r.emp, r.eq, r.uf, r.vend, ap].join('\u0001');
@@ -151,9 +155,9 @@
         novos.push({ dia: d, dados: [...g.values()], base_hora: bh.toISOString(), congelado_por: ME.id });
       }
       if (!novos.length) return;
-      const { error: e2 } = await sb.from('pp_efetividade_dia').upsert(novos, { onConflict: 'dia', ignoreDuplicates: true });
+      const { error: e2 } = await sb.from('pp_efetividade_dia').upsert(novos, { onConflict: 'dia' });
       if (e2) throw e2;
-      novos.forEach(x => { if (!EFD.has(x.dia)) EFD.set(x.dia, x.dados); });
+      novos.forEach(x => EFD.set(x.dia, x.dados));
     } catch (e) { console.error('Efetividade congelada:', e); }
   }
   // vendas da Efetividade Diária: dias congelados vêm da foto gravada; os demais, da base atual
@@ -1084,7 +1088,7 @@
       return { cols: [...fix, ...per, ...dc], groups };
     };
 
-    root.append(el('p', { class: 'lead', text: `Base: relatório de vendas, pela data da venda. O status de portabilidade é definitivo 24h depois da venda (cliente já respondeu o SMS), então SMS respondido (concluída + pendente) e vazias usam só as vendas feitas até ${fDT(l24)} — 24h antes da base de vendas de ${fDT(bh)}. Datas com "–" ainda estão dentro das 24h. Vazias = venda sem status de portabilidade. ${ultCg ? `Dias até ${fD(ultCg)} estão congelados: os números foram gravados na atualização de D+1 (primeira base em que o dia inteiro já tinha 24h) e não mudam mais. ` : ''}Clique numa equipe para ver os operadores.` }));
+    root.append(el('p', { class: 'lead', text: `Base: relatório de vendas, pela data da venda. O status de portabilidade é definitivo 24h depois da venda (cliente já respondeu o SMS), então SMS respondido (concluída + pendente) e vazias usam só as vendas feitas até ${fDT(l24)} — 24h antes da base de vendas de ${fDT(bh)}. Datas com "–" ainda estão dentro das 24h. Vazias = venda sem status de portabilidade. ${ultCg ? `Dias até ${fD(ultCg)} estão congelados: os números ficam com a última atualização do dia seguinte (D+1) e não mudam mais (dia sem nenhum status continua vindo da planilha). ` : ''}Clique numa equipe para ver os operadores.` }));
     const segBase = el('span', { class: 'seg', role: 'group', 'aria-label': 'Base' }, [['todas', 'Todas as vendas'], ['aprov', 'Só aprovadas']].map(([v, t]) =>
       el('button', { type: 'button', 'aria-pressed': String(base === v), onclick: () => { LS.set('anBase', v); render(); } }, t)));
     // filtros da aba: equipe e datas (os mesmos do topo, sincronizados)
