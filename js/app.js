@@ -1409,7 +1409,7 @@
   /* ================= Campanha Fim de Ano ================= */
   // Meta coletiva: 4.200 de gross oficial da TIM de 01/12 a 29/12. Meta individual: 80 vendas aprovadas com
   // portabilidade pendente ou concluída no mesmo período (garante a folga).
-  const CFA = { ini: '2026-12-01', fim: '2026-12-29', meta: 4200, ind: 80 };
+  const CFA = { ini: '2026-12-01', fim: '2026-12-29', meta: 4200, ind: 80, ent: 0.8, gross: 0.7 }; // funil: 80% das vendas entregues, 70% das entregas viram gross
   function rCampanhaFA(root) {
     if (!RAW.V && !RAW.G) return semBase('vendas', root);
     const emps = empsShown(), bh = baseHora(), hoje = isoLocal(bh);
@@ -1437,6 +1437,23 @@
         el('div', { class: 'tile' }, el('span', { class: 'k', text: 'Dias úteis restantes' }), el('span', { class: 'v', text: fI(diasRest.length) }), el('span', { class: 'sub', text: `até ${fD(CFA.fim)} (seg a sex)` })),
         el('div', { class: 'tile' }, el('span', { class: 'k', text: 'Precisa por dia útil' }), el('span', { class: 'v', text: real >= CFA.meta ? '–' : fI(porDia) })),
         el('div', { class: 'tile' }, el('span', { class: 'k', text: 'Projeção no ritmo atual' }), el('span', { class: 'v', text: proj == null ? '–' : fI(proj) }), el('span', { class: 'sub', text: ritmo == null ? '' : `${fI(Math.round(ritmo))} por dia útil até agora` })))));
+
+    // funil diário necessário (de trás para frente: gross ÷ 70% = entregas; entregas ÷ 80% = vendas)
+    if (real < CFA.meta && porDia) {
+      const gD = porDia, eD = Math.ceil(gD / CFA.gross), vD = Math.ceil(eD / CFA.ent);
+      const vAte = hoje > CFA.ini ? nd(Math.min(dn(hoje) - 1, dn(CFA.fim))) : null;
+      const dv = []; if (vAte) for (let d = dn(CFA.ini); d <= dn(vAte); d++) if (util(nd(d))) dv.push(d);
+      const vHoje = RAW.V && dv.length ? count(RAW.V, r => r.dv && r.sv === 'APROVADA' && emps.includes(r.emp) && r.dv.slice(0, 10) >= CFA.ini && r.dv.slice(0, 10) <= vAte) / dv.length : null;
+      const etapa = (rot, v, w, sub) => el('div', { style: 'display:flex;align-items:center;gap:14px;margin:8px 0' },
+        el('div', { style: `width:${w}%;min-width:170px;background:color-mix(in srgb, var(--s-conc) ${Math.round(w * 0.6)}%, transparent);border-radius:8px;padding:10px 14px;display:flex;justify-content:space-between;gap:10px` },
+          el('b', { text: rot }), el('b', { style: 'font-size:20px', text: fI(v) })), el('span', { class: 'note', text: sub }));
+      root.append(el('div', { class: 'card' },
+        el('div', { class: 'row1' }, el('h2', { text: 'Funil diário para bater a meta' }), el('span', { class: 'note', text: `por dia útil, nos ${diasRest.length} dias úteis que faltam` })),
+        etapa('Vendas aprovadas', vD, 100, vHoje != null ? `hoje fazemos ${fI(Math.round(vHoje))} por dia útil (${vHoje >= vD ? 'acima' : 'faltam ' + fI(Math.ceil(vD - vHoje))} do necessário)` : ''),
+        etapa('Entregas', eD, 80, `${fP(CFA.ent)} das vendas entregues`),
+        etapa('Gross', gD, 56, `${fP(CFA.gross)} das entregas viram gross`),
+        el('p', { class: 'note', text: `No total, até ${fD(CFA.fim)}: ${fI(Math.ceil(falta / CFA.gross / CFA.ent))} vendas aprovadas → ${fI(Math.ceil(falta / CFA.gross))} entregas → ${fI(falta)} de gross.` })));
+    }
 
     // tabela individual
     if (!RAW.V) return;
