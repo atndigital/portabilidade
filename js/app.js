@@ -1412,7 +1412,7 @@
   const CFA = { ini: '2026-12-01', fim: '2026-12-29', meta: 4200, ind: 80, ent: 0.8, gross: 0.7 }; // funil: 80% das vendas entregues, 70% das entregas viram gross
   function rCampanhaFA(root) {
     if (!RAW.V && !RAW.G) return semBase('vendas', root);
-    const emps = empsShown(), bh = baseHora(), hoje = isoLocal(bh);
+    const emps = ['ATN'], bh = baseHora(), hoje = isoLocal(bh); // campanha válida só para a ATN (ignora o filtro Empresa)
     const G = (RAW.G || []).filter(r => r.dt >= CFA.ini && r.dt <= CFA.fim && emps.includes(r.emp));
     const ult = G.reduce((m, r) => r.dt > m ? r.dt : m, '');
     const real = G.length, falta = Math.max(0, CFA.meta - real), pctM = Math.min(1, real / CFA.meta);
@@ -1422,7 +1422,7 @@
     const corridos = []; for (let d = dn(CFA.ini); d <= dn(ult || CFA.ini); d++) if (util(nd(d))) corridos.push(d);
     const ritmo = ult && corridos.length ? real / corridos.length : null, proj = ritmo != null ? Math.round(real + ritmo * diasRest.length) : null;
 
-    root.append(el('p', { class: 'lead', text: `Campanha de fim de ano, de ${fD(CFA.ini)} a ${fD(CFA.fim)}. Meta coletiva: ${fI(CFA.meta)} de gross (gross oficial da TIM, pela data do gross${emps.length > 1 ? ', ATN + DAHA' : ', ' + emps[0]}). Meta individual: ${CFA.ind} vendas aprovadas com portabilidade pendente ou concluída garante a folga. Use o filtro Empresa do topo para ver só ATN ou só DAHA.` }));
+    root.append(el('p', { class: 'lead', text: `Campanha de fim de ano ATN, de ${fD(CFA.ini)} a ${fD(CFA.fim)}. Meta coletiva: ${fI(CFA.meta)} de gross (gross oficial da TIM, pela data do gross). Meta individual: ${CFA.ind} vendas aprovadas com portabilidade pendente ou concluída garante a folga. Campanha válida somente para a ATN: os números são só da ATN, independente do filtro Empresa.` }));
     if (!RAW.G) root.append(el('p', { class: 'msg err', text: 'Ainda não há base de gross: envie os arquivos de gross da TIM em Atualizar dados.' }));
 
     // card contador
