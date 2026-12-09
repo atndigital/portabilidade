@@ -1460,17 +1460,32 @@
     // tabela individual
     if (!RAW.V) return;
     const V = RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= CFA.ini && r.dv.slice(0, 10) <= CFA.fim && emps.includes(r.emp) && (!F.eq || r.eq === F.eq));
+    // previsão individual no ritmo atual: dias de venda (segunda a sábado, sem feriado) já corridos x que faltam até 29/12
+    const diaV = iso => diaSem(iso) !== 0 && !FERIADOS.has(iso);
+    let dCor = 0, dRest = 0; for (let d = dn(CFA.ini); d <= dn(CFA.fim); d++) { const x = nd(d); if (!diaV(x)) continue; if (x < hoje) dCor++; else dRest++; }
     const rows = [...groupBy(V, r => r.vend || '(sem vendedor)').entries()].map(([k, a]) => {
       const q = count(a, r => r.pt === 'C' || r.pt === 'P'), eq = [...groupBy(a, r => r.eq).entries()].sort((x, y) => y[1].length - x[1].length)[0];
-      return { k, eq: eq ? eq[0] : '', n: a.length, q, f: Math.max(0, CFA.ind - q), st: q >= CFA.ind ? 'Folga garantida' : `Faltam ${CFA.ind - q}` };
+      const prev = dCor ? Math.floor(q + q / dCor * dRest) : q;
+      return { k, eq: eq ? eq[0] : '', n: a.length, q, f: Math.max(0, CFA.ind - q), prev, vai: prev >= CFA.ind, st: q >= CFA.ind ? 'Folga garantida' : prev >= CFA.ind ? `Faltam ${CFA.ind - q} · previsão de bater` : `Faltam ${CFA.ind - q}` };
     }).sort((a, b) => b.q - a.q || a.k.localeCompare(b.k, 'pt-BR'));
     const ok = count(rows, r => r.q >= CFA.ind);
+    const VE = RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= CFA.ini && r.dv.slice(0, 10) <= CFA.fim && emps.includes(r.emp));
+    const porOp = [...groupBy(VE, r => r.vend || '(sem vendedor)').entries()].map(([k, a]) => {
+      const q = count(a, r => r.pt === 'C' || r.pt === 'P'), eq = [...groupBy(a, r => r.eq).entries()].sort((x, y) => y[1].length - x[1].length)[0];
+      return { eq: eq ? eq[0] : '(sem equipe)', q, prev: dCor ? Math.floor(q + q / dCor * dRest) : q };
+    });
+    const eqRows = [...groupBy(porOp, r => r.eq).entries()].map(([k, a]) => ({ k, ops: a.length, ja: count(a, r => r.q >= CFA.ind), prev: count(a, r => r.prev >= CFA.ind), pp: pct(count(a, r => r.prev >= CFA.ind), a.length) }));
+    root.append(card('Previsão por equipe', `Quantos operadores de cada equipe devem chegar a ${CFA.ind} até ${fD(CFA.fim)} se continuarem no ritmo atual. Clique numa equipe para filtrar a meta individual.`,
+      table([{ t: 'Equipe', k: 'k', l: true, click: r => { F.eq = r.k; $('#fEq').value = F.eq; render(); } }, { t: 'Operadores', k: 'ops', f: fI }, { t: 'Já garantiram', k: 'ja', f: fI, cls: v => v ? 'good' : '' },
+        { t: 'Previsão de bater', k: 'prev', f: fI }, { t: '% da equipe', k: 'pp', f: fP }],
+        eqRows, { sortable: true, sortKey: 'prev', total: { k: 'Total', ops: porOp.length, ja: count(porOp, r => r.q >= CFA.ind), prev: count(porOp, r => r.prev >= CFA.ind), pp: pct(count(porOp, r => r.prev >= CFA.ind), porOp.length) }, maxh: '420px' })));
     const eqOpts = [...new Set(RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= CFA.ini && r.dv.slice(0, 10) <= CFA.fim && emps.includes(r.emp)).map(r => r.eq).filter(Boolean))].sort();
     const sEq = el('select', { onchange: e => { F.eq = e.target.value; $('#fEq').value = F.eq; render(); } }, el('option', { value: '', text: 'Todas' }), eqOpts.map(q => el('option', { value: q, text: q }))); sEq.value = F.eq;
     root.append(card(`Meta individual · ${CFA.ind} vendas com portabilidade pendente ou concluída`, `${fI(ok)} de ${fI(rows.length)} operadores com folga garantida${F.eq ? ' na equipe ' + F.eq : ''}. Base de vendas de ${fDT(bh)}.`,
       el('div', { class: 'filters' }, el('label', { class: 'f' }, 'Equipe', sEq)),
+      el('p', { class: 'note', text: `Previsão: no ritmo de cada operador até ontem (${dCor} dias de venda corridos, segunda a sábado), somando os ${dRest} dias que faltam até ${fD(CFA.fim)}.` }),
       table([{ t: 'Operador', k: 'k', l: true }, { t: 'Equipe', k: 'eq', l: true }, { t: 'Vendas aprovadas', k: 'n', f: fI }, { t: 'Pendente + concluída', k: 'q', f: fI },
-        { t: 'Falta p/ 80', k: 'f', f: v => v ? fI(v) : '✓', cls: v => v ? (v <= 10 ? 'warn' : '') : 'good' }, { t: 'Situação', k: 'st', l: true, cls: v => v === 'Folga garantida' ? 'good' : '' }],
+        { t: 'Falta p/ 80', k: 'f', f: v => v ? fI(v) : '✓', cls: v => v ? (v <= 10 ? 'warn' : '') : 'good' }, { t: 'Previsão 29/12', k: 'prev', f: fI, cls: v => v >= CFA.ind ? 'good' : '' }, { t: 'Situação', k: 'st', l: true, cls: v => v === 'Folga garantida' ? 'good' : '' }],
         rows, { sortable: true, sortKey: 'q', maxh: '640px' })));
   }
 
