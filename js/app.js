@@ -172,6 +172,8 @@
   function prepare() {
     const vmap = new Map(); (RAW.V || []).forEach(r => r.p && vmap.set(r.p, r));
     HOJE = dn(isoLocal(new Date()));
+    // a empresa do gross vem do arquivo (gross ATN / gross DAHA), não do nome do grupo econômico na linha
+    (RAW.GA || []).forEach(r => r.emp = 'ATN'); (RAW.GD || []).forEach(r => r.emp = 'DAHA');
     RAW.G = (RAW.GA || RAW.GD) ? [...(RAW.GA || []), ...(RAW.GD || [])] : null;
     // Entregas de chip: montadas a partir do relatório de vendas (pedido entregue; data da entrega = data do status Bluechip)
     // e com o relatório de entregas (traz tudo que foi entregue no mês, inclusive vendas de meses anteriores).
