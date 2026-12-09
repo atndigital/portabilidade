@@ -1406,7 +1406,53 @@
       el('p', { class: 'note', text: 'Meta de BP (pendente ou concluído): 80% R$ 50 · 85% R$ 75 · 90% R$ 100. Condição para a produtividade: mínimo 75% de BP.' })));
   }
 
-  const RENDER = { geral: rGeral, analise: rAnalise, previsao: rPrevisao, semsup: rSemanalSup, gross: rGross, tratativa: rTratativa, ventrega: rVendasEntrega, port: rPort, entrega: rEntrega, vendas: rVendas };
+  /* ================= Campanha Fim de Ano ================= */
+  // Meta coletiva: 4.200 de gross oficial da TIM de 01/12 a 29/12. Meta individual: 80 vendas aprovadas com
+  // portabilidade pendente ou concluída no mesmo período (garante a folga).
+  const CFA = { ini: '2026-12-01', fim: '2026-12-29', meta: 4200, ind: 80 };
+  function rCampanhaFA(root) {
+    if (!RAW.V && !RAW.G) return semBase('vendas', root);
+    const emps = empsShown(), bh = baseHora(), hoje = isoLocal(bh);
+    const G = (RAW.G || []).filter(r => r.dt >= CFA.ini && r.dt <= CFA.fim && emps.includes(r.emp));
+    const ult = G.reduce((m, r) => r.dt > m ? r.dt : m, '');
+    const real = G.length, falta = Math.max(0, CFA.meta - real), pctM = Math.min(1, real / CFA.meta);
+    const desde = ult && ult >= hoje ? hoje : (ult ? nd(dn(ult) + 1) : CFA.ini);
+    const diasRest = []; for (let d = dn(desde); d <= dn(CFA.fim); d++) if (util(nd(d))) diasRest.push(d);
+    const porDia = diasRest.length ? Math.ceil(falta / diasRest.length) : null;
+    const corridos = []; for (let d = dn(CFA.ini); d <= dn(ult || CFA.ini); d++) if (util(nd(d))) corridos.push(d);
+    const ritmo = ult && corridos.length ? real / corridos.length : null, proj = ritmo != null ? Math.round(real + ritmo * diasRest.length) : null;
+
+    root.append(el('p', { class: 'lead', text: `Campanha de fim de ano, de ${fD(CFA.ini)} a ${fD(CFA.fim)}. Meta coletiva: ${fI(CFA.meta)} de gross (gross oficial da TIM, pela data do gross${emps.length > 1 ? ', ATN + DAHA' : ', ' + emps[0]}). Meta individual: ${CFA.ind} vendas aprovadas com portabilidade pendente ou concluída garante a folga. Use o filtro Empresa do topo para ver só ATN ou só DAHA.` }));
+    if (!RAW.G) root.append(el('p', { class: 'msg err', text: 'Ainda não há base de gross: envie os arquivos de gross da TIM em Atualizar dados.' }));
+
+    // card contador
+    const bar = el('div', { style: 'height:14px;border-radius:7px;background:var(--line);overflow:hidden;margin:10px 0 6px' }, el('div', { style: `height:100%;width:${(pctM * 100).toFixed(1)}%;background:${real >= CFA.meta ? 'var(--good)' : 'var(--s-conc)'}` }));
+    root.append(el('div', { class: 'card' },
+      el('div', { class: 'row1' }, el('h2', { text: 'Meta coletiva · gross' }), el('span', { class: 'note', text: ult ? `Gross até ${fD(ult)}` : 'Sem gross no período' })),
+      el('div', { style: 'display:flex;align-items:baseline;gap:14px;flex-wrap:wrap' },
+        el('span', { style: 'font-size:46px;font-weight:700;line-height:1', text: fI(real) }), el('span', { style: 'font-size:20px', class: 'note', text: `de ${fI(CFA.meta)} · ${fP(real / CFA.meta)}` })),
+      bar,
+      el('div', { class: 'tiles', style: 'margin-top:12px' },
+        el('div', { class: 'tile hl' }, el('span', { class: 'k', text: real >= CFA.meta ? 'Meta batida!' : 'Falta' }), el('span', { class: 'v', text: real >= CFA.meta ? '✓' : fI(falta) })),
+        el('div', { class: 'tile' }, el('span', { class: 'k', text: 'Dias úteis restantes' }), el('span', { class: 'v', text: fI(diasRest.length) }), el('span', { class: 'sub', text: `até ${fD(CFA.fim)} (seg a sex)` })),
+        el('div', { class: 'tile' }, el('span', { class: 'k', text: 'Precisa por dia útil' }), el('span', { class: 'v', text: real >= CFA.meta ? '–' : fI(porDia) })),
+        el('div', { class: 'tile' }, el('span', { class: 'k', text: 'Projeção no ritmo atual' }), el('span', { class: 'v', text: proj == null ? '–' : fI(proj) }), el('span', { class: 'sub', text: ritmo == null ? '' : `${fI(Math.round(ritmo))} por dia útil até agora` })))));
+
+    // tabela individual
+    if (!RAW.V) return;
+    const V = RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= CFA.ini && r.dv.slice(0, 10) <= CFA.fim && emps.includes(r.emp) && (!F.eq || r.eq === F.eq));
+    const rows = [...groupBy(V, r => r.vend || '(sem vendedor)').entries()].map(([k, a]) => {
+      const q = count(a, r => r.pt === 'C' || r.pt === 'P'), eq = [...groupBy(a, r => r.eq).entries()].sort((x, y) => y[1].length - x[1].length)[0];
+      return { k, eq: eq ? eq[0] : '', n: a.length, q, f: Math.max(0, CFA.ind - q), st: q >= CFA.ind ? 'Folga garantida' : `Faltam ${CFA.ind - q}` };
+    }).sort((a, b) => b.q - a.q || a.k.localeCompare(b.k, 'pt-BR'));
+    const ok = count(rows, r => r.q >= CFA.ind);
+    root.append(card(`Meta individual · ${CFA.ind} vendas com portabilidade pendente ou concluída`, `${fI(ok)} de ${fI(rows.length)} operadores com folga garantida. Base de vendas de ${fDT(bh)}. O filtro Equipe do topo vale aqui.`,
+      table([{ t: 'Operador', k: 'k', l: true }, { t: 'Equipe', k: 'eq', l: true }, { t: 'Vendas aprovadas', k: 'n', f: fI }, { t: 'Pendente + concluída', k: 'q', f: fI },
+        { t: 'Falta p/ 80', k: 'f', f: v => v ? fI(v) : '✓', cls: v => v ? (v <= 10 ? 'warn' : '') : 'good' }, { t: 'Situação', k: 'st', l: true, cls: v => v === 'Folga garantida' ? 'good' : '' }],
+        rows, { sortable: true, sortKey: 'q', maxh: '640px' })));
+  }
+
+  const RENDER = { geral: rGeral, campanha: rCampanhaFA, analise: rAnalise, previsao: rPrevisao, semsup: rSemanalSup, gross: rGross, tratativa: rTratativa, ventrega: rVendasEntrega, port: rPort, entrega: rEntrega, vendas: rVendas };
   function render() {
     destroyCharts();
     const root = $('#content'); root.replaceChildren();
