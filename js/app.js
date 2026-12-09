@@ -55,7 +55,10 @@
     if (pa) {
       history.replaceState(null, '', location.pathname + location.hash);
       await sb.auth.signOut().catch(() => {});
-      const { data: v, error: ev } = await sb.auth.verifyOtp({ token_hash: pa, type: 'recovery' });
+      // link do painel (72h): troca pelo código do Supabase na hora; links antigos (código do Supabase direto) seguem funcionando
+      let cod = pa;
+      if (/^[0-9a-f]{48}$/.test(pa)) { const { data: rg, error: er } = await sb.functions.invoke('pp-usuarios', { body: { acao: 'resgatar', convite: pa } }); cod = !er && rg && rg.acesso ? rg.acesso : null; }
+      const { data: v, error: ev } = cod ? await sb.auth.verifyOtp({ token_hash: cod, type: 'recovery' }) : { data: {}, error: true };
       if (ev || !v.session) { await mostrarLogin(); $('#lMsg').className = 'msg err'; $('#lMsg').textContent = 'Este link de primeiro acesso expirou ou já foi usado. Peça um novo link à administradora.'; return; }
       return criarSenha(v.session.user);
     }
@@ -104,6 +107,7 @@
       if (s1.value !== s2.value) { msg.className = 'msg err'; msg.textContent = 'As duas senhas não são iguais.'; return; }
       const { error } = await sb.auth.updateUser({ password: s1.value });
       if (error) { msg.className = 'msg err'; msg.textContent = 'Não foi possível salvar: ' + error.message; return; }
+      sb.functions.invoke('pp-usuarios', { body: { acao: 'convite_usado' } }).catch(() => {}); // o link deixa de valer
       f.remove(); entrar(user);
     });
     $('#fLogin').after(f); s1.focus();
@@ -1607,7 +1611,7 @@
     const em = el('input', { type: 'email', placeholder: 'email@atncontactcenter.com.br' }), nm = el('input', { type: 'text', placeholder: 'Nome' }), pp = el('select', null, el('option', { value: 'leitor', text: 'Leitor (só consulta)' }), el('option', { value: 'editor', text: 'Editor (sobe relatórios e gera mailings)' }), el('option', { value: 'admin', text: 'Administrador' })), sn = el('input', { type: 'text', placeholder: 'em branco: a pessoa cria no 1º acesso' });
     const linkBox = el('div');
     const mostrarLink = (email, tok) => { const url = `${location.origin}${location.pathname}?primeiro_acesso=${encodeURIComponent(tok)}`; const inp = el('input', { type: 'text', readonly: true, value: url, style: 'width:100%' });
-      linkBox.replaceChildren(el('div', { class: 'card', style: 'margin:8px 0' }, el('p', { class: 'note', text: `Link de primeiro acesso de ${email}: envie para a pessoa (Teams, WhatsApp ou e-mail). Ao abrir, ela cria a própria senha. O link vale por pouco tempo (em geral 1 hora) e só pode ser usado uma vez; se expirar, gere outro em "Link de acesso".` }), inp,
+      linkBox.replaceChildren(el('div', { class: 'card', style: 'margin:8px 0' }, el('p', { class: 'note', text: `Link de primeiro acesso de ${email}: envie para a pessoa (Teams, WhatsApp ou e-mail). Ao abrir, ela cria a própria senha. O link vale 72 horas e deixa de valer quando a pessoa cria a senha; se vencer, gere outro em "Link de acesso".` }), inp,
         el('button', { class: 'btn small', onclick: async ev => { try { await navigator.clipboard.writeText(url); ev.target.textContent = 'Copiado!'; } catch (e) { inp.select(); } } }, 'Copiar link'))); inp.select(); };
     const recarregar = async () => { try { const { usuarios } = await fn({ acao: 'listar' }); lista.replaceChildren(table([{ t: 'Nome', k: 'nome', l: true }, { t: 'E-mail', k: 'email', l: true },
       { t: 'Perfil', k: 'papel', l: true, render: (v, r) => { const s = el('select', null, ['leitor', 'editor', 'admin'].map(p => el('option', { value: p, text: p }))); s.value = v; s.addEventListener('change', async () => { try { await fn({ acao: 'atualizar', user_id: r.user_id, papel: s.value }); msg.className = 'msg ok'; msg.textContent = 'Perfil alterado.'; } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; s.value = v; } }); return s; } },
