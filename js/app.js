@@ -50,6 +50,15 @@
 
   /* ================= login ================= */
   async function boot() {
+    // primeiro acesso: link gerado pela administradora (?primeiro_acesso=...) abre a sessão e pede a senha nova
+    const pa = new URLSearchParams(location.search).get('primeiro_acesso');
+    if (pa) {
+      history.replaceState(null, '', location.pathname + location.hash);
+      await sb.auth.signOut().catch(() => {});
+      const { data: v, error: ev } = await sb.auth.verifyOtp({ token_hash: pa, type: 'recovery' });
+      if (ev || !v.session) { await mostrarLogin(); $('#lMsg').className = 'msg err'; $('#lMsg').textContent = 'Este link de primeiro acesso expirou ou já foi usado. Peça um novo link à administradora.'; return; }
+      return criarSenha(v.session.user);
+    }
     const { data } = await sb.auth.getSession();
     if (data.session) return entrar(data.session.user);
     mostrarLogin();
@@ -82,6 +91,23 @@
       el('button', { class: 'btn primary', onclick: async () => { if (inp.value.length < 8) { msg.className = 'msg err'; msg.textContent = 'Use ao menos 8 caracteres.'; return; } const { error } = await sb.auth.updateUser({ password: inp.value }); msg.className = 'msg ' + (error ? 'err' : 'ok'); msg.textContent = error ? error.message : 'Senha alterada.'; } }, 'Salvar'), msg));
     inp.focus(); return box;
   });
+
+  function criarSenha(user) {
+    $('#vApp').hidden = true; $('#vLogin').hidden = false; $('#fBoot').hidden = true; $('#fLogin').hidden = true;
+    const s1 = el('input', { type: 'password', minlength: '8', autocomplete: 'new-password', required: true }), s2 = el('input', { type: 'password', minlength: '8', autocomplete: 'new-password', required: true });
+    const msg = el('span', { class: 'msg' });
+    const f = el('form', { id: 'fPrimeiro' }, el('h2', { text: 'Crie sua senha' }), el('p', { class: 'note', text: `Primeiro acesso de ${user.email}. Use ao menos 8 caracteres.` }),
+      el('label', null, 'Senha nova', s1), el('label', null, 'Repita a senha', s2), el('button', { class: 'btn primary', type: 'submit' }, 'Salvar senha e entrar'), msg);
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (s1.value.length < 8) { msg.className = 'msg err'; msg.textContent = 'Use ao menos 8 caracteres.'; return; }
+      if (s1.value !== s2.value) { msg.className = 'msg err'; msg.textContent = 'As duas senhas não são iguais.'; return; }
+      const { error } = await sb.auth.updateUser({ password: s1.value });
+      if (error) { msg.className = 'msg err'; msg.textContent = 'Não foi possível salvar: ' + error.message; return; }
+      f.remove(); entrar(user);
+    });
+    $('#fLogin').after(f); s1.focus();
+  }
 
   async function entrar(user) {
     ME = user;
@@ -1578,17 +1604,21 @@
   async function fn(body) { const { data, error } = await sb.functions.invoke('pp-usuarios', { body }); if (error) throw new Error(await lerErro(error)); if (data && data.erro) throw new Error(data.erro); return data; }
   $('#btnUsers').addEventListener('click', async () => {
     const msg = el('span', { class: 'msg' }), lista = el('div', null, el('p', { class: 'note', text: 'Carregando…' }));
-    const em = el('input', { type: 'email', placeholder: 'email@atncontactcenter.com.br' }), nm = el('input', { type: 'text', placeholder: 'Nome' }), pp = el('select', null, el('option', { value: 'leitor', text: 'Leitor (só consulta)' }), el('option', { value: 'editor', text: 'Editor (sobe relatórios e gera mailings)' }), el('option', { value: 'admin', text: 'Administrador' })), sn = el('input', { type: 'text', placeholder: 'mínimo 8 caracteres' });
+    const em = el('input', { type: 'email', placeholder: 'email@atncontactcenter.com.br' }), nm = el('input', { type: 'text', placeholder: 'Nome' }), pp = el('select', null, el('option', { value: 'leitor', text: 'Leitor (só consulta)' }), el('option', { value: 'editor', text: 'Editor (sobe relatórios e gera mailings)' }), el('option', { value: 'admin', text: 'Administrador' })), sn = el('input', { type: 'text', placeholder: 'em branco: a pessoa cria no 1º acesso' });
+    const linkBox = el('div');
+    const mostrarLink = (email, tok) => { const url = `${location.origin}${location.pathname}?primeiro_acesso=${encodeURIComponent(tok)}`; const inp = el('input', { type: 'text', readonly: true, value: url, style: 'width:100%' });
+      linkBox.replaceChildren(el('div', { class: 'card', style: 'margin:8px 0' }, el('p', { class: 'note', text: `Link de primeiro acesso de ${email}: envie para a pessoa (Teams, WhatsApp ou e-mail). Ao abrir, ela cria a própria senha. O link vale por pouco tempo (em geral 1 hora) e só pode ser usado uma vez; se expirar, gere outro em "Link de acesso".` }), inp,
+        el('button', { class: 'btn small', onclick: async ev => { try { await navigator.clipboard.writeText(url); ev.target.textContent = 'Copiado!'; } catch (e) { inp.select(); } } }, 'Copiar link'))); inp.select(); };
     const recarregar = async () => { try { const { usuarios } = await fn({ acao: 'listar' }); lista.replaceChildren(table([{ t: 'Nome', k: 'nome', l: true }, { t: 'E-mail', k: 'email', l: true },
       { t: 'Perfil', k: 'papel', l: true, render: (v, r) => { const s = el('select', null, ['leitor', 'editor', 'admin'].map(p => el('option', { value: p, text: p }))); s.value = v; s.addEventListener('change', async () => { try { await fn({ acao: 'atualizar', user_id: r.user_id, papel: s.value }); msg.className = 'msg ok'; msg.textContent = 'Perfil alterado.'; } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; s.value = v; } }); return s; } },
       { t: 'Ativo', k: 'ativo', render: (v, r) => el('button', { class: 'btn small', onclick: async () => { try { await fn({ acao: 'atualizar', user_id: r.user_id, ativo: !v }); recarregar(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, v ? 'Ativo · desativar' : 'Inativo · ativar') },
-      { t: '', k: 'user_id', render: (v, r) => el('span', { class: 'toolbar' }, el('button', { class: 'btn small', onclick: async () => { const s = window.prompt ? null : null; const nova = Math.random().toString(36).slice(2, 6) + Math.random().toString(36).slice(2, 8).toUpperCase(); try { await fn({ acao: 'senha', user_id: v, senha: nova }); msg.className = 'msg ok'; msg.textContent = `Nova senha de ${r.email}: ${nova}`; } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Gerar nova senha'),
+      { t: '', k: 'user_id', render: (v, r) => el('span', { class: 'toolbar' }, el('button', { class: 'btn small', title: 'Gera um link para a pessoa criar (ou redefinir) a própria senha', onclick: async () => { try { const { acesso } = await fn({ acao: 'link', user_id: v }); mostrarLink(r.email, acesso); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Link de acesso'),
         el('button', { class: 'btn small danger', onclick: async ev => { if (ev.currentTarget.dataset.c !== '1') { ev.currentTarget.dataset.c = '1'; ev.currentTarget.textContent = 'Confirmar exclusão'; return; } try { await fn({ acao: 'excluir', user_id: v }); recarregar(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Excluir')) }], usuarios, { maxh: '420px' })); } catch (e) { lista.replaceChildren(el('p', { class: 'msg err', text: e.message })); } };
     modal('Usuários do painel',
-      el('p', { class: 'note', text: 'Cadastre cada pessoa com uma senha provisória e envie para ela. Depois do primeiro acesso, ela pode trocar a senha em "Trocar senha".' }),
-      el('div', { class: 'form-row' }, el('label', null, 'E-mail', em), el('label', null, 'Nome', nm), el('label', null, 'Perfil', pp), el('label', null, 'Senha provisória', sn),
-        el('button', { class: 'btn primary', onclick: async () => { try { await fn({ acao: 'criar', email: em.value, nome: nm.value, papel: pp.value, senha: sn.value }); msg.className = 'msg ok'; msg.textContent = `Usuário ${em.value} criado.`; em.value = nm.value = sn.value = ''; recarregar(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Cadastrar')),
-      msg, lista);
+      el('p', { class: 'note', text: 'Deixe a senha em branco para a pessoa criar a própria senha: o painel gera um link de primeiro acesso para você enviar. Se preferir, informe uma senha provisória (mínimo 8 caracteres).' }),
+      el('div', { class: 'form-row' }, el('label', null, 'E-mail', em), el('label', null, 'Nome', nm), el('label', null, 'Perfil', pp), el('label', null, 'Senha provisória (opcional)', sn),
+        el('button', { class: 'btn primary', onclick: async () => { try { const email = em.value.trim(); const r = await fn({ acao: 'criar', email, nome: nm.value, papel: pp.value, senha: sn.value }); msg.className = 'msg ok'; msg.textContent = `Usuário ${email} criado.`; if (r && r.acesso) mostrarLink(email, r.acesso); else linkBox.replaceChildren(); em.value = nm.value = sn.value = ''; recarregar(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Cadastrar')),
+      msg, linkBox, lista);
     recarregar();
   });
 
