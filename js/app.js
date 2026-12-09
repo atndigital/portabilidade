@@ -1465,7 +1465,10 @@
       return { k, eq: eq ? eq[0] : '', n: a.length, q, f: Math.max(0, CFA.ind - q), st: q >= CFA.ind ? 'Folga garantida' : `Faltam ${CFA.ind - q}` };
     }).sort((a, b) => b.q - a.q || a.k.localeCompare(b.k, 'pt-BR'));
     const ok = count(rows, r => r.q >= CFA.ind);
-    root.append(card(`Meta individual · ${CFA.ind} vendas com portabilidade pendente ou concluída`, `${fI(ok)} de ${fI(rows.length)} operadores com folga garantida. Base de vendas de ${fDT(bh)}. O filtro Equipe do topo vale aqui.`,
+    const eqOpts = [...new Set(RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= CFA.ini && r.dv.slice(0, 10) <= CFA.fim && emps.includes(r.emp)).map(r => r.eq).filter(Boolean))].sort();
+    const sEq = el('select', { onchange: e => { F.eq = e.target.value; $('#fEq').value = F.eq; render(); } }, el('option', { value: '', text: 'Todas' }), eqOpts.map(q => el('option', { value: q, text: q }))); sEq.value = F.eq;
+    root.append(card(`Meta individual · ${CFA.ind} vendas com portabilidade pendente ou concluída`, `${fI(ok)} de ${fI(rows.length)} operadores com folga garantida${F.eq ? ' na equipe ' + F.eq : ''}. Base de vendas de ${fDT(bh)}.`,
+      el('div', { class: 'filters' }, el('label', { class: 'f' }, 'Equipe', sEq)),
       table([{ t: 'Operador', k: 'k', l: true }, { t: 'Equipe', k: 'eq', l: true }, { t: 'Vendas aprovadas', k: 'n', f: fI }, { t: 'Pendente + concluída', k: 'q', f: fI },
         { t: 'Falta p/ 80', k: 'f', f: v => v ? fI(v) : '✓', cls: v => v ? (v <= 10 ? 'warn' : '') : 'good' }, { t: 'Situação', k: 'st', l: true, cls: v => v === 'Folga garantida' ? 'good' : '' }],
         rows, { sortable: true, sortKey: 'q', maxh: '640px' })));
