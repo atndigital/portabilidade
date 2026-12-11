@@ -158,9 +158,14 @@
     await efetividadeCongelada();
     render();
   }
-  // Efetividade Diária congelada: o dia D é regravado a cada upload feito em D+1 e fica congelado com a última
-  // atualização de D+1. Se não houve upload em D+1, congela com o primeiro upload depois. Dia sem nenhum status
-  // de portabilidade (100% vazias) não é congelado: continua vindo da planilha até os status aparecerem.
+  // SMS Respondido congelado: a planilha leva de 3 a 4 dias para trazer o status das vendas. O dia é regravado a cada
+  // upload até ficar com menos de 10% de vendas sem status (vazias); aí congela e não muda mais. Dia que nunca chega
+  // a isso congela depois de 7 dias. Dia ainda não congelado vem da planilha atual.
+  const VAZ_MAX = 0.1, DIAS_MAX = 7;
+  const diaCongelado = (d, dados, diaBase) => {
+    let n = 0, s = 0; for (const x of dados) { n += x[5]; s += x[9]; }
+    return n > 0 && s / n < VAZ_MAX || dn(diaBase) - dn(d) > DIAS_MAX;
+  };
   async function efetividadeCongelada() {
     try {
       if (!RAW.V) return;
@@ -173,9 +178,9 @@
       const novos = [];
       for (const [d, a] of groupBy(RAW.V.filter(r => r.dv), r => r.dv.slice(0, 10))) {
         if (d >= diaBase) continue; // o dia ainda não acabou
-        const fr = EFD.get(d), emD1 = diaBase === nd(dn(d) + 1), frVazio = fr && fr.every(x => x[9] === x[5]);
-        if (fr && !emD1 && !frVazio) continue; // já congelado
-        if (a.every(r => !['C', 'P', 'N'].includes(r.pt))) continue; // sem nenhum status ainda: não congela
+        const fr = EFD.get(d);
+        if (fr && diaCongelado(d, fr, diaBase)) continue; // já congelado
+        if (a.every(r => !['C', 'P', 'N'].includes(r.pt))) continue; // sem nenhum status ainda
         const g = new Map();
         for (const r of a) {
           const ap = r.sv === 'APROVADA' ? 1 : 0, k = [r.emp, r.eq, r.uf, r.vend, ap].join('\u0001');
@@ -192,7 +197,8 @@
   }
   // vendas da Efetividade Diária: dias congelados vêm da foto gravada; os demais, da base atual
   function vendasEfetividade() {
-    const fr = EFD || new Map(), out = RAW.V.filter(r => r.dv && !fr.has(r.dv.slice(0, 10)));
+    const db = isoLocal(baseHora()), fr = new Map([...(EFD || new Map())].filter(([d, dados]) => diaCongelado(d, dados, db)));
+    const out = RAW.V.filter(r => r.dv && !fr.has(r.dv.slice(0, 10)));
     for (const [d, dados] of fr) for (const [emp, eq, uf, vend, ap, , c, p, x, s] of dados) {
       const b = { dv: d, dvt: `${d} 00:00`, emp: /^DAHA/i.test(eq || '') ? 'DAHA' : emp, eq, uf, vend, sv: ap ? 'APROVADA' : '', _cg: 1 };
       [[c, 'C'], [p, 'P'], [x, 'N'], [s, 'S']].forEach(([q, pt]) => { for (let i = 0; i < q; i++) out.push(Object.assign({ pt }, b)); });
@@ -1096,7 +1102,7 @@
     const base = LS.get('anBase', 'todas');
     const bh = baseHora(), l24 = new Date(bh.getTime() - 864e5), lim = `${isoLocal(l24)} ${hmLocal(l24)}`;
     const mad = r => !!r.dvt && r.dvt <= lim;
-    const ultCg = EFD && EFD.size ? [...EFD.keys()].sort().pop() : '';
+    const dbCg = isoLocal(baseHora()), ultCg = EFD && EFD.size ? [...EFD].filter(([d, x]) => diaCongelado(d, x, dbCg)).map(([d]) => d).sort().pop() || '' : '';
     const V = filt(vendasEfetividade(), 'dv').filter(r => r.dv && (base !== 'aprov' || r.sv === 'APROVADA'));
     const resumo = a => {
       const m = a.filter(mad), n = m.length, c = count(m, r => r.pt === 'C'), p = count(m, r => r.pt === 'P'), x = count(m, r => r.pt === 'N'), s = count(m, r => r.pt === 'S');
@@ -1120,7 +1126,7 @@
       return { cols: [...fix, ...per, ...dc], groups };
     };
 
-    root.append(el('p', { class: 'lead', text: `Base: relatório de vendas, pela data da venda. O status de portabilidade é definitivo 24h depois da venda (cliente já respondeu o SMS), então SMS respondido (concluída + pendente) e vazias usam só as vendas feitas até ${fDT(l24)} — 24h antes da base de vendas de ${fDT(bh)}. Datas com "–" ainda estão dentro das 24h. Vazias = venda sem status de portabilidade. ${ultCg ? `Dias até ${fD(ultCg)} estão congelados: os números ficam com a última atualização do dia seguinte (D+1) e não mudam mais (dia sem nenhum status continua vindo da planilha). ` : ''}Clique numa equipe para ver os operadores.` }));
+    root.append(el('p', { class: 'lead', text: `Base: relatório de vendas, pela data da venda. O status de portabilidade é definitivo 24h depois da venda (cliente já respondeu o SMS), então SMS respondido (concluída + pendente) e vazias usam só as vendas feitas até ${fDT(l24)} — 24h antes da base de vendas de ${fDT(bh)}. Datas com "–" ainda estão dentro das 24h. Vazias = venda sem status de portabilidade. ${ultCg ? `Dias até ${fD(ultCg)} estão congelados: o dia congela quando fica com menos de 10% de vendas sem status (a planilha leva de 3 a 4 dias para trazer os status) e não muda mais; os demais dias vêm da planilha atual. ` : ''}Clique numa equipe para ver os operadores.` }));
     const segBase = el('span', { class: 'seg', role: 'group', 'aria-label': 'Base' }, [['todas', 'Todas as vendas'], ['aprov', 'Só aprovadas']].map(([v, t]) =>
       el('button', { type: 'button', 'aria-pressed': String(base === v), onclick: () => { LS.set('anBase', v); render(); } }, t)));
     // filtros da aba: equipe e datas (os mesmos do topo, sincronizados)
