@@ -1357,7 +1357,15 @@
     // semana de segunda a sábado; venda de domingo entra na semana que terminou no sábado
     const ate = diaSem(ini) === 1 && fim === nd(dn(ini) + 5) ? nd(dn(fim) + 1) : fim; // período com datas próprias (ex.: campanha) não pega o domingo
     const V = RAW.V.filter(r => r.dv && r.sv === 'APROVADA' && r.dv.slice(0, 10) >= ini && r.dv.slice(0, 10) <= ate && (!F.emp || r.emp === F.emp));
-    const fechado = lim >= `${ate} 23:59`;
+    // a planilha leva de 3 a 4 dias para trazer o status, e os primeiros que chegam são quase todos "Pendente".
+    // Enquanto a semana não fecha, o % de BP é uma prévia só com os dias já completos (menos de 10% de vendas sem status);
+    // com a semana encerrada e menos de 10% sem status, vira o oficial (sobre todas as vendas aprovadas).
+    const comSt = r => r.pt === 'C' || r.pt === 'P' || r.pt === 'N';
+    const vazP = V.length ? count(V, r => !comSt(r)) / V.length : 0;
+    const fechado = lim >= `${ate} 23:59` && vazP < 0.1;
+    const diasOk = new Set([...groupBy(V, r => r.dv.slice(0, 10)).entries()].filter(([, a]) => count(a, r => !comSt(r)) / a.length < 0.1).map(([d]) => d));
+    const usaBP = r => fechado || diasOk.has(r.dv.slice(0, 10));
+    const diasTxt = [...diasOk].sort().map(d => fD(d)).join(', ');
     if (!Array.isArray(MSUP)) {
       if (MSUP === null) { MSUP = 'carregando'; sb.from('pp_metas_sup').select('ini,fim,metas,salvo_em').order('ini', { ascending: false }).then(({ data, error }) => { if (error) console.error(error); MSUP = error ? [] : (data || []); render(); }); }
       return root.append(el('p', { class: 'note', text: 'Carregando metas…' }));
@@ -1368,16 +1376,16 @@
     const nivel = (v, metas) => { let i = -1; metas.forEach((m, k) => { if (v != null && v >= m) i = k; }); return i; };
     const rows = [...groupBy(V, r => r.sup || '(sem supervisor)').entries()].map(([sup, a]) => {
       const metas = metaDe(sup);
-      const m = a.filter(mad), bp = m.length ? count(m, resp) / m.length : null;
+      const m = a.filter(usaBP), bp = m.length ? count(m, resp) / m.length : null;
       const nP = metas ? nivel(a.length, metas) : -1, nB = nivel(bp, BP_METAS), ok = bp != null && bp >= BP_MIN;
       const prP = ok && nP >= 0 ? VAL_SUP[nP] : 0, prB = metas && nB >= 0 ? VAL_SUP[nB] : 0; // só supervisores da campanha são premiados
       const pxP = metas ? metas.find(x => a.length < x) : null, pxB = BP_METAS.find(x => bp == null || bp < x);
-      return { k: sup, eqs: [...new Set(a.map(r => r.eq).filter(Boolean))].length, n: a.length, ab: a.length - m.length,
+      return { k: sup, eqs: [...new Set(a.map(r => r.eq).filter(Boolean))].length, n: a.length, ab: count(a, r => !comSt(r)),
         m1: metas ? metas[0] : null, m2: metas ? metas[1] : null, m3: metas ? metas[2] : null, mP: nP >= 0 ? `Meta ${nP + 1}` : '–', fP: pxP ? pxP - a.length : null,
         bp, ok: bp == null ? '–' : ok ? 'Sim' : 'Não', prP, mB: nB >= 0 ? `Meta ${nB + 1}` : '–', fB: pxB != null && bp != null ? pxB - bp : null, prB, tot: prP + prB, semMeta: !metas };
     }).sort((a, b) => b.n - a.n);
 
-    root.append(el('p', { class: 'lead', text: `Premiação semanal dos supervisores, só com vendas aprovadas da equipe na semana (segunda a sábado, pela data da venda; venda de domingo entra na semana que terminou no sábado). Produtividade: vendas aprovadas x metas de cada supervisor (Meta 1 R$ 50, Meta 2 R$ 75, Meta 3 R$ 100), paga só com no mínimo 75% de BP pendente ou concluído. Meta de BP: % de vendas com portabilidade pendente ou concluída (80% R$ 50, 85% R$ 75, 90% R$ 100), contando só vendas com 24h ou mais (status definitivo). O prêmio é a soma das duas partes. Base de vendas de ${fDT(bh)}.` }));
+    root.append(el('p', { class: 'lead', text: `Premiação semanal dos supervisores, só com vendas aprovadas da equipe na semana (segunda a sábado, pela data da venda; venda de domingo entra na semana que terminou no sábado). Produtividade: vendas aprovadas x metas de cada supervisor (Meta 1 R$ 50, Meta 2 R$ 75, Meta 3 R$ 100), paga só com no mínimo 75% de BP pendente ou concluído. Meta de BP: % de vendas com portabilidade pendente ou concluída (80% R$ 50, 85% R$ 75, 90% R$ 100), calculado só com os dias já completos enquanto a semana não fecha (a planilha leva de 3 a 4 dias para trazer os status). O prêmio é a soma das duas partes. Base de vendas de ${fDT(bh)}.` }));
     const setP = (a, b) => { LS.set('supIni', a); LS.set('supFim', b); render(); };
     // semanas fechadas (segunda a sábado) com venda + períodos que já têm metas salvas
     const per = new Map();
@@ -1403,8 +1411,8 @@
       { t: 'Atingiu', k: 'mP', l: true }, { t: 'Falta p/ próxima', k: 'fP', f: fI }, { t: 'Prêmio produtividade', k: 'prP', f: fR, cls: v => v ? 'good' : '' },
       { t: '% BP pend. + concl.', k: 'bp', f: fP, style: () => g1, cls: v => v == null ? '' : v >= BP_METAS[0] ? 'good' : v >= BP_MIN ? 'warn' : 'bad' }, { t: 'Mín. 75%', k: 'ok', l: true }, { t: 'Atingiu BP', k: 'mB', l: true },
       { t: 'Falta p/ próxima BP', k: 'fB', f: v => v == null ? '–' : (v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' p.p.' }, { t: 'Prêmio BP', k: 'prB', f: fR, cls: v => v ? 'good' : '' },
-      { t: 'Total', k: 'tot', f: fR, style: () => g1, cls: v => v ? 'good' : '' }, { t: 'Vendas até 24h', k: 'ab', f: fI }];
-    const all = V.filter(mad);
+      { t: 'Total', k: 'tot', f: fR, style: () => g1, cls: v => v ? 'good' : '' }, { t: 'Sem status ainda', k: 'ab', f: fI }];
+    const all = V.filter(usaBP);
     const tot = { k: 'Total', n: soma('n'), ab: soma('ab'), bp: all.length ? count(all, resp) / all.length : null, prP: soma('prP'), prB: soma('prB'), tot: soma('tot') };
     const pagos = rows.filter(r => r.tot > 0);
     const bee = () => {
@@ -1418,7 +1426,7 @@
     };
     root.append(el('div', { class: 'card' }, el('div', { class: 'row1' }, el('h2', { text: `Supervisores · ${fD(ini)} a ${fD(fim)}` }),
       el('button', { class: 'btn primary', onclick: bee, disabled: !pagos.length }, 'Baixar Bee Vale')),
-      el('p', { class: 'note', text: fechado ? 'Período fechado: todas as vendas já passaram das 24h, os números são definitivos.' : 'Período em aberto: o % de BP usa só as vendas com 24h ou mais; as mais recentes entram quando completarem 24h.' }),
+      el('p', { class: 'note', text: fechado ? 'Semana fechada: menos de 10% das vendas sem status, o % de BP é o oficial (sobre todas as vendas aprovadas).' : `Prévia: ${fP(vazP)} das vendas da semana ainda estão sem status na planilha (ela leva de 3 a 4 dias para trazer). Até a semana fechar, o % de BP usa só os dias já completos (menos de 10% sem status)${diasTxt ? ': ' + diasTxt : ' — nenhum ainda'}.` }),
       rows.length ? table(cols, rows, { sortable: true, sortKey: 'n', total: tot, maxh: '560px' }) : el('p', { class: 'note', text: 'Nenhuma venda aprovada no período.' }),
       rows.some(r => r.semMeta) ? el('p', { class: 'note', text: 'Fora da campanha (não são premiados): ' + rows.filter(r => r.semMeta).map(r => r.k).join(', ') + '.' }) : null));
     const pode = ['admin', 'editor'].includes(PAPEL), inp = new Map();
